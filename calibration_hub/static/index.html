@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Calibration Hub</title>
+<style>
+  :root {
+    --bg: #f5f6f8; --card: #ffffff; --text: #1d2330; --muted: #6b7385; --line: #e2e5eb;
+    --green: #1f8a4c; --green-bg: #e6f4ec; --amber: #a86400; --amber-bg: #fdf1dc;
+    --red: #b42318; --red-bg: #fde8e6; --grey: #6b7385; --grey-bg: #eef0f3; --accent: #3056d3;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); }
+  header { display: flex; align-items: baseline; gap: 16px; padding: 16px 24px 8px; }
+  header h1 { margin: 0; font-size: 20px; font-weight: 600; }
+  header .master { color: var(--muted); font-size: 13px; }
+  #banner { display: none; margin: 8px 24px; padding: 10px 14px; border-radius: 6px; background: var(--red-bg); color: var(--red); font-weight: 600; }
+  #banner.show { display: block; }
+  h2 { margin: 16px 24px 8px; font-size: 15px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+  #cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 16px; padding: 0 24px 24px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-left: 5px solid var(--grey); border-radius: 8px; padding: 14px 16px; transition: box-shadow .3s; }
+  .card.green { border-left-color: var(--green); }
+  .card.amber { border-left-color: var(--amber); }
+  .card.red { border-left-color: var(--red); }
+  .card.flash { box-shadow: 0 0 0 3px var(--accent); }
+  .card-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+  .card-head .name { font-size: 18px; font-weight: 600; font-family: ui-monospace, monospace; }
+  .tag { font-size: 12px; padding: 2px 8px; border-radius: 10px; background: #e8edfb; color: var(--accent); font-weight: 600; }
+  .quantity { padding: 8px 0; border-top: 1px solid var(--line); }
+  .quantity .label { display: flex; justify-content: space-between; align-items: center; color: var(--muted); font-size: 12px; }
+  .quantity .value { font-size: 20px; font-variant-numeric: tabular-nums; margin: 2px 0; }
+  .quantity .value .err { font-size: 14px; color: var(--muted); }
+  .quantity .value .unit { font-size: 14px; color: var(--muted); }
+  .quantity .details { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+  .quantity.missing .value { font-size: 15px; color: var(--grey); font-style: italic; }
+  .age { font-size: 12px; padding: 1px 7px; border-radius: 9px; font-weight: 600; }
+  .age.green { background: var(--green-bg); color: var(--green); }
+  .age.amber { background: var(--amber-bg); color: var(--amber); }
+  .age.red { background: var(--red-bg); color: var(--red); }
+  .age.grey { background: var(--grey-bg); color: var(--grey); }
+  .flag { color: var(--red); font-weight: 600; }
+  .problems { color: var(--amber); font-size: 12px; }
+  footer { padding: 0 24px 24px; color: var(--muted); font-size: 12px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Calibration Hub</h1>
+  <span class="master" id="master">connecting…</span>
+</header>
+<div id="banner"></div>
+<h2>1762 lines</h2>
+<div id="cards"></div>
+<footer id="footer"></footer>
+
+<script>
+"use strict";
+let snapshot = null;
+let hubConnected = false;
+let clockOffset = 0;  // server time - browser time, in seconds, so ages don't depend on the browser's clock
+
+const STALENESS_LABEL = {green: "✓ fresh", amber: "⚠ aging", red: "✕ stale", grey: "– none"};
+
+function staleness(q, ageHours) {
+  if (!q.saved || ageHours === null) return "grey";
+  if (ageHours >= q.age_red_hours) return "red";
+  if (ageHours >= q.age_amber_hours) return "amber";
+  return "green";
+}
+
+function ageHours(q) {
+  if (!q.calibrated_at) return null;
+  const now = Date.now() / 1000 + clockOffset;
+  return (now - Date.parse(q.calibrated_at) / 1000) / 3600;
+}
+
+function formatAge(hours) {
+  if (hours === null) return "unknown age";
+  const minutes = hours * 60;
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return Math.floor(minutes) + " min ago";
+  if (hours < 48) return Math.floor(hours) + " h " + Math.floor(minutes % 60) + " min ago";
+  return (hours / 24).toFixed(1) + " days ago";
+}
+
+function fmt(x, digits) {
+  return x === null || x === undefined ? "—" : x.toFixed(digits);
+}
+
+function signed(x, digits) {
+  return (x >= 0 ? "+" : "−") + Math.abs(x).toFixed(digits);
+}
+
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function renderQuantity(q, extraDetails) {
+  const box = el("div", "quantity");
+  const hours = ageHours(q);
+  const colour = staleness(q, hours);
+  const label = el("div", "label");
+  label.append(el("span", "", q.title));
+  label.append(el("span", "age " + colour, STALENESS_LABEL[colour]));
+  box.append(label);
+
+  if (!q.saved) {
+    box.classList.add("missing");
+    box.append(el("div", "value", "not saved yet"));
+    return {box, colour};
+  }
+
+  const value = el("div", "value");
+  value.append(document.createTextNode(fmt(q.value, q.digits) + " "));
+  value.append(el("span", "err", "± " + fmt(q.error, q.digits) + " "));
+  value.append(el("span", "unit", q.unit));
+  box.append(value);
+
+  const details = [];
+  details.push(formatAge(hours));
+  details.push(q.rid === null ? "no RID" : "RID " + q.rid);
+  for (const text of extraDetails) details.push(text);
+  box.append(el("div", "details", details.join(" · ")));
+
+  if (q.delta !== null) {
+    const line = el("div", "details", "Δ " + signed(q.delta, q.digits) + " " + q.unit + " vs previous " + fmt(q.previous, q.digits));
+    if (q.deviated) {
+      line.classList.add("flag");
+      line.textContent = "⚑ " + line.textContent + " (limit " + q.deviation_limit + " " + q.unit + ")";
+    }
+    box.append(line);
+  }
+  if (q.problems.length) box.append(el("div", "problems", "⚠ " + q.problems.join("; ")));
+  return {box, colour};
+}
+
+function deadTimeText(q) {
+  if (!q.saved) return [];
+  if (q.dead_time === null) return ["dead time: not in fit"];
+  let text = "dead time t0 " + fmt(q.dead_time, q.digits);
+  if (q.dead_time_error !== null) text += " ± " + fmt(q.dead_time_error, q.digits);
+  return [text + " " + q.unit];
+}
+
+const WORST = ["grey", "green", "amber", "red"];
+
+function render(changed) {
+  if (!snapshot) {
+    const banner = document.getElementById("banner");
+    banner.textContent = hubConnected ? "" : "Hub offline: no values received yet.";
+    banner.classList.toggle("show", !hubConnected);
+    return;
+  }
+  const container = document.getElementById("cards");
+  container.replaceChildren();
+  for (const card of snapshot.cards_1762) {
+    const node = el("div", "card");
+    const head = el("div", "card-head");
+    head.append(el("span", "name", card.transition));
+    if (card.shelving) head.append(el("span", "tag", "shelving (" + card.shelving + ")"));
+    node.append(head);
+
+    const offset = renderQuantity(card.line_offset, []);
+    const pi = renderQuantity(card.pi_time, deadTimeText(card.pi_time));
+    node.append(offset.box, pi.box);
+    const colours = [offset.colour, pi.colour];
+    node.classList.add(colours.reduce((a, b) => WORST.indexOf(a) >= WORST.indexOf(b) ? a : b));
+
+    if (changed.includes(card.line_offset.key) || changed.includes(card.pi_time.key)) {
+      node.classList.add("flash");
+      setTimeout(() => node.classList.remove("flash"), 1500);
+    }
+    container.append(node);
+  }
+
+  const master = snapshot.master;
+  document.getElementById("master").textContent = "master " + master.address;
+  const banner = document.getElementById("banner");
+  let warning = "";
+  if (!hubConnected) warning = "Hub offline: showing the last values received.";
+  else if (!master.connected) warning = "Master offline (" + master.address + "): showing the last known values.";
+  banner.textContent = warning;
+  banner.classList.toggle("show", warning !== "");
+}
+
+function connect() {
+  const ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws");
+  ws.onopen = () => { hubConnected = true; render([]); };
+  ws.onmessage = (event) => {
+    snapshot = JSON.parse(event.data);
+    clockOffset = snapshot.server_time - Date.now() / 1000;
+    document.getElementById("footer").textContent = "Last update " + new Date().toLocaleTimeString();
+    render(snapshot.changed);
+  };
+  ws.onclose = () => {
+    hubConnected = false;
+    render([]);
+    setTimeout(connect, 3000);
+  };
+}
+
+connect();
+setInterval(() => render([]), 30000);  // keep ages and colours current
+</script>
+</body>
+</html>
