@@ -10,10 +10,12 @@ So far: the four 1762 lines (`calibration.1762.<transition>.{line_offset,pi_time
 
 ## Running
 
-It runs in rayquaza's nix environment, which has sipyco, aiohttp and pytest:
+It runs in rayquaza's nix environment, which has sipyco, aiohttp and pytest.
+Set `RAYQUAZA` to your rayquaza checkout (the ARTIQ master's working folder):
 
 ```bash
-PY=/home/ely/rayquaza/.shell_env/bin/python3   # or `nix develop` in /home/ely/rayquaza, then python3
+RAYQUAZA=/path/to/rayquaza
+PY=$RAYQUAZA/.shell_env/bin/python3   # or `nix develop` in $RAYQUAZA, then python3
 ```
 
 Against the real master (on this PC, `::1:3250`), page on http://127.0.0.1:8250:
@@ -26,7 +28,7 @@ For development, a fake master that serves a copy of `dataset_db.pyon` on port
 3290 and saves a demo 1762 record every 5 s:
 
 ```bash
-cp /home/ely/rayquaza/dataset_db.pyon /tmp/dataset_db_copy.pyon
+cp $RAYQUAZA/dataset_db.pyon /tmp/dataset_db_copy.pyon
 $PY -m calibration_hub.fake_master --dataset-db /tmp/dataset_db_copy.pyon --demo-interval 5
 $PY -m calibration_hub --master-port 3290
 ```
