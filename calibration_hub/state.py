@@ -6,9 +6,12 @@ mods replace a whole key (setitem/delitem on the root); mutate_dataset sends
 mods with a path into one key's value. Either way only one top-level key
 changes, and that is the key the hub looks at.
 """
+import logging
 import time
 
 from sipyco.sync_struct import process_mod
+
+logger = logging.getLogger(__name__)
 
 
 class DatasetState:
@@ -16,8 +19,14 @@ class DatasetState:
 
     `datasets` is the Subscriber's target. For each watched key, `current`
     holds the value now (None: no such dataset) and `previous` the value it
-    had before its last change while the hub was running (lost on restart;
-    the `changes` table will keep it later).
+    had before its last change.
+
+    With a `store` (store.Store), every change of a tracked dataset (watched,
+    or persistent) is written to its `changes` table before the listeners
+    hear of it; `previous` then comes from the table, so it survives a
+    restart of the hub, and the watched keys start from their last stored
+    values until the master answers. Without one, `previous` only knows
+    changes seen while the hub runs.
 
     The other persistent datasets (the raw section) are followed too, in
     `raw`: key -> value. Broadcast-only datasets, which scans change on every
@@ -25,8 +34,9 @@ class DatasetState:
     (watched or raw), or an empty list when only the connection changed.
     """
 
-    def __init__(self, watched_keys):
+    def __init__(self, watched_keys, store=None):
         self.watched_keys = list(watched_keys)
+        self.store = store
         self.datasets = {}
         self.current = {key: None for key in self.watched_keys}
         self.previous = {key: None for key in self.watched_keys}
@@ -34,6 +44,8 @@ class DatasetState:
         self.raw = {}  # persistent datasets that aren't watched: key -> value
         self.connected = False
         self.listeners = []
+        if store is not None:
+            self._load_from_store()
 
     # The two Subscriber callbacks
 
@@ -41,6 +53,10 @@ class DatasetState:
         """target_builder: the master sent the whole database (on every (re)connection)."""
         self.datasets = struct
         self.connected = True
+        if self.store is not None:
+            tracked = {key: entry[1] for key, entry in struct.items()
+                       if key in self.current or _is_persistent(entry)}
+            self._store_call(self.store.sync, tracked)
         changed = self._refresh(self.watched_keys)
         changed += self._refresh_raw(self.datasets)
         self._notify(changed)
@@ -51,11 +67,17 @@ class DatasetState:
         if mod["action"] == "init":
             return
         key = changed_key(mod)
+        entry = self.datasets.get(key)
+        if self.store is not None:
+            if key in self.current:
+                self._store_call(self.store.record, key, entry[1] if entry else None, entry is not None)
+            elif _is_persistent(entry) or key in self.raw:
+                persistent = _is_persistent(entry)
+                self._store_call(self.store.record, key, entry[1] if persistent else None, persistent)
         if key in self.current:
             self._notify(self._refresh([key]))
         elif key in self.raw or _is_persistent(self.datasets.get(key)):
             # A mod with a path changes the value in place, so it can't be compared: always a change.
-            entry = self.datasets.get(key)
             if _is_persistent(entry):
                 self.raw[key] = entry[1]
             else:
@@ -82,12 +104,33 @@ class DatasetState:
             entry = self.datasets.get(key)
             value = entry[1] if entry is not None else None
             if not _same(value, self.current[key]):
-                if self.current[key] is not None:
+                if self.store is not None:
+                    self.previous[key] = self._store_call(self.store.previous, key)
+                elif self.current[key] is not None:
                     self.previous[key] = self.current[key]
                 self.current[key] = value
                 self.changed_at[key] = time.time()
                 changed.append(key)
         return changed
+
+    def _load_from_store(self):
+        """Start the watched keys from their last stored values (shown with "master offline" until it answers)."""
+        for key in self.watched_keys:
+            latest = self._store_call(self.store.latest, key)
+            if latest is None:
+                continue
+            present, value, when = latest
+            self.current[key] = value if present else None
+            self.changed_at[key] = when
+            self.previous[key] = self._store_call(self.store.previous, key)
+
+    def _store_call(self, method, *args):
+        """Call the store, logging instead of raising: a Subscriber callback that raises ends the subscription."""
+        try:
+            return method(*args)
+        except Exception:
+            logger.error("changes table: %s failed", method.__name__, exc_info=True)
+            return None
 
     def _refresh_raw(self, datasets):
         """Rebuild `raw` from the whole database; returns the keys that appeared, went or changed."""

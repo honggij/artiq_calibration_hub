@@ -75,7 +75,7 @@ Found on 2026-12-18: only `camera/camera_detection_calibration.py` and `camera/c
   - Backend in Python with **aiohttp** (3.8.1, already in rayquaza's nix env next to sipyco, both asyncio; no new dependency). Runs with `$RAYQUAZA/.shell_env/bin/python3 -m calibration_hub` (`$RAYQUAZA`: the rayquaza checkout); page on `127.0.0.1:8250`.
   - `records.py` decodes a record; a missing or wrong-typed field becomes None plus a listed problem, never an exception (a `Subscriber` callback that raises stops the subscription). Naive `calibrated_at` is rejected. A missing RID is not a problem.
   - `state.py` (`DatasetState`) is the Subscriber's target: the whole `datasets` dict, plus current and previous value of each watched key. A mod changes one top-level key (`path[0]`, or `key` for root setitem/delitem). Re-init after a reconnect counts any difference as a change. Deleting a record shows "not saved yet" with the old value as previous.
-  - "Delta vs previous" and the deviation flag use the previous value **in memory**: only changes seen while the hub runs, lost on restart, until the `changes` table exists.
+  - "Delta vs previous" and the deviation flag use the previous value from the `changes` table (since 2026-12-19, see Storage); in memory only with `--no-db`.
   - A record whose `unit` isn't the configured SI unit is shown as a problem, not converted.
   - `server.py` reconnects every 5 s while the master is offline and keeps the last values; each change pushes a full snapshot (small) to every page. The browser computes ages and colours (against the server clock) and redraws every 30 s.
   - Config is a Python module, `config.py`: one entry per dataset key, plus `CARDS_1762` grouping them per line.
@@ -102,6 +102,15 @@ Found on 2026-12-18: only `camera/camera_detection_calibration.py` and `camera/c
   - `actions`: audit log of submissions from the hub.
 - While the hub is down, `changes` misses updates. On startup, compare the master's current datasets with the last stored values and record any difference as a change with unknown time (marked as such); .h5 backfill supplies times for values set by experiments.
 - Estimated under 100 MB/year; no pruning needed.
+- **`changes` built 2026-12-19** (`calibration_hub/store.py`; `runs` and `actions` not yet):
+  - `--db PATH` (default `calibration_hub.sqlite` in the folder the hub starts in; on the ARTIQ PC `$RAYQUAZA/calibration_hub.sqlite`, next to `results/`); `--no-db` keeps none. A development run against the fake master needs its own file, or fake records end up in the real history.
+  - Columns: `key`, `time` (Unix, when the hub saw it), `time_exact` (0: found on (re)connection, changed at some point before `time`), `deleted` (gone, or no longer persistent), `digest` (SHA-256 of every value), `value` (pyon text, the master's format: NaN and numpy survive), `description`, `rid` (from a calibration record's JSON). `PRAGMA user_version` = 1; a file with another version is refused.
+  - Tracked: every persistent dataset, plus the config keys whatever their persist flag. Broadcast-only datasets are not.
+  - Arrays over 16 elements and values over 1 MB of pyon keep only digest and description (`array uint16 512×512`), so a change is still recorded. A row is written only when the digest differs from the key's last row.
+  - Every (re)connection compares the master's datasets with the last stored values in one transaction: differences and vanished keys become `time_exact = 0` rows. The first run imports everything that way. No .h5 backfill yet.
+  - "Previous" is the most recent earlier value that differs from the current one (A, B, A gives B); after a deletion, the deleted value.
+  - On startup the cards start from their last stored values, shown with the "master offline" banner until the master answers. The raw section starts empty until then.
+  - Store errors are logged, never raised: a Subscriber callback that raises would end the subscription, so a broken file costs history, not the live page.
 
 ## Deployment and development
 - Runs on the ARTIQ PC as an auto-started, auto-restarting service in the nix environment.
@@ -133,5 +142,5 @@ Found on 2026-12-18: only `camera/camera_detection_calibration.py` and `camera/c
 - **Next, in order:**
   1. ~~Hub backend: the `datasets` subscriber and decoding of `calibration.1762.*`, tested against a local or fake master.~~ Done.
   2. ~~Config and cards for the four lines (First milestone), with the WebSocket feed to a minimal page.~~ Done, with the "All fields" JSON tree and the raw section (2026-12-19, see Display).
-  3. `changes` table for deltas and history; then the queue panel to finish v1.
+  3. ~~`changes` table for deltas and history~~ (done 2026-12-19, see Storage); then the queue panel to finish v1.
   4. In rayquaza, in parallel: add `load_1762_calibration()` to the remaining shelving experiments; save π-times and the other lines on the setup.

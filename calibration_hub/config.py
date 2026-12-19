@@ -12,6 +12,11 @@ docs/design.md): change them here.
 MASTER_HOST = "::1"
 MASTER_NOTIFY_PORT = 3250
 
+# The hub's SQLite file (the `changes` table). Relative paths are from the folder
+# the hub is started in; on the ARTIQ PC, put it in the master's working folder,
+# next to results/ (see "Storage" in docs/design.md).
+DB_PATH = "calibration_hub.sqlite"
+
 # Where the hub serves its page
 HTTP_HOST = "127.0.0.1"
 HTTP_PORT = 8250

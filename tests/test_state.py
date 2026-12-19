@@ -125,3 +125,75 @@ def test_raw_reconnect_reports_only_what_changed():
     state.apply({"action": "init", "struct": {"a": (True, 1)}})
     assert calls[-1] == ["b", "c", "d"]
     assert state.raw == {"a": 1}
+
+
+# With a changes table
+
+from calibration_hub.store import Store
+
+
+def stored_state(path):
+    state = DatasetState([KEY, OTHER], Store(str(path)))
+    calls = []
+    state.listeners.append(calls.append)
+    return state, calls
+
+
+def test_previous_survives_a_restart_of_the_hub(tmp_path):
+    path = tmp_path / "hub.sqlite"
+    state, _ = stored_state(path)
+    state.apply({"action": "init", "struct": {KEY: (True, "a")}})
+    state.apply(setitem(KEY, "b"))
+    state.store.close()
+
+    state, calls = stored_state(path)  # restarted; the master hasn't answered yet
+    assert not state.connected
+    assert state.current[KEY] == "b"  # last known value, shown as "master offline"
+    assert state.previous[KEY] == "a"
+    state.apply({"action": "init", "struct": {KEY: (True, "b")}})
+    assert calls == [[]]  # nothing changed
+    assert state.previous[KEY] == "a"
+
+
+def test_change_while_the_hub_was_down(tmp_path):
+    path = tmp_path / "hub.sqlite"
+    state, _ = stored_state(path)
+    state.apply({"action": "init", "struct": {KEY: (True, "a"), "dax": (True, 1)}})
+    state.store.close()
+
+    state, calls = stored_state(path)
+    state.apply({"action": "init", "struct": {KEY: (True, "c")}})
+    assert calls == [[KEY]]
+    assert state.previous[KEY] == "a"
+    newest = state.store.history(KEY)[0]
+    assert newest["value"] == "c" and newest["time_exact"] is False
+    assert state.store.history("dax")[0]["deleted"] is True
+
+
+def test_only_tracked_datasets_are_stored(tmp_path):
+    state, calls = stored_state(tmp_path / "hub.sqlite")
+    state.apply({"action": "init", "struct": {}})
+    state.apply(setitem("scan_x", np.arange(3), persist=False))  # broadcast: not stored
+    state.apply(setitem("dax", 5))
+    state.apply(setitem("dax", 5, persist=False))  # no longer persistent: stored as deleted
+    state.apply(setitem(OTHER, "w", persist=False))  # watched: stored whatever the flag
+    assert state.store.history("scan_x") == []
+    assert [h["deleted"] for h in state.store.history("dax")] == [True, False]
+    assert state.store.history(OTHER)[0]["value"] == "w"
+
+
+def test_in_place_mutation_is_stored(tmp_path):
+    state, calls = stored_state(tmp_path / "hub.sqlite")
+    state.apply({"action": "init", "struct": {"cal": (True, np.arange(3))}})
+    state.apply({"action": "setitem", "path": ["cal", 1], "key": 0, "value": 7})
+    assert np.array_equal(state.store.history("cal")[0]["value"], [7, 1, 2])
+    assert len(state.store.history("cal")) == 2
+
+
+def test_a_failing_store_does_not_stop_the_updates(tmp_path):
+    state, calls = stored_state(tmp_path / "hub.sqlite")
+    state.apply({"action": "init", "struct": {}})
+    state.store.db.close()  # every store call now raises
+    state.apply(setitem(KEY, "a"))
+    assert state.current[KEY] == "a"
+    assert calls[-1] == [KEY]

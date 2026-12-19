@@ -20,11 +20,16 @@ RAYQUAZA=/path/to/rayquaza
 PY=$RAYQUAZA/.shell_env/bin/python3   # or `nix develop` in $RAYQUAZA, then python3
 ```
 
-Against the real master (on this PC, `::1:3250`), page on http://127.0.0.1:8250:
+Against the real master (on this PC, `::1:3250`), page on http://127.0.0.1:8250,
+with the changes table in the master's working folder, next to `results/`:
 
 ```bash
-$PY -m calibration_hub
+$PY -m calibration_hub --db $RAYQUAZA/calibration_hub.sqlite
 ```
+
+The changes table (SQLite) keeps one row per change of every persistent
+dataset, so "Δ vs previous" survives a restart of the hub, and the cards show
+the last known values while the master is offline. Back it up with `results/`.
 
 For development, a fake master that serves a copy of `dataset_db.pyon` on port
 3290 and saves a demo 1762 record every 5 s:
@@ -32,10 +37,13 @@ For development, a fake master that serves a copy of `dataset_db.pyon` on port
 ```bash
 cp $RAYQUAZA/dataset_db.pyon /tmp/dataset_db_copy.pyon
 $PY -m calibration_hub.fake_master --dataset-db /tmp/dataset_db_copy.pyon --demo-interval 5
-$PY -m calibration_hub --master-port 3290
+$PY -m calibration_hub --master-port 3290 --db /tmp/calibration_hub_dev.sqlite
 ```
 
-Options: `--master-host`, `--master-port`, `--host`, `--port` (`--help`).
+Give a development run its own `--db` (or `--no-db`), so fake records never
+reach the real changes table.
+
+Options: `--master-host`, `--master-port`, `--host`, `--port`, `--db`, `--no-db` (`--help`).
 Titles, units and the age and deviation limits are in
 [calibration_hub/config.py](calibration_hub/config.py).
 
@@ -50,6 +58,7 @@ $PY -m pytest tests
 - `calibration_hub/records.py`: decodes one JSON calibration record.
 - `calibration_hub/state.py`: the copy of the master's datasets, current and previous values of the watched keys.
 - `calibration_hub/cards.py`: the card data the page shows (display units, dead time, delta) and the raw section.
+- `calibration_hub/store.py`: the SQLite changes table.
 - `calibration_hub/summary.py`: JSON-safe views of any dataset value (NaN, numpy arrays, JSON strings).
 - `calibration_hub/server.py`: the Subscriber loop (reconnects while the master is offline) and the aiohttp app (`/`, `/ws`).
 - `calibration_hub/fake_master.py`: a `datasets` notifier for development.
