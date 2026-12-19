@@ -119,10 +119,10 @@ Found on 2026-12-18: only `camera/camera_detection_calibration.py` and `camera/c
 - Mock GUI: `Claude outputs/dataset_viewer_mock.html` (real camera calibration, CMOS background and trap RF data; PMT, 1762 lines and secular frequencies are mock cards).
 - Scan of `repository/` for `persist=True` done 2026-12-18: only the camera calibration and CMOS background (see Prerequisite).
 - 2026-12-18: the four 1762 lines save and load line offsets and π-times (see Prerequisite). `calibration.1762.upper0.pi_time` saved too (29.562 ± 0.330 µs, t0 1.392 µs, RID 41774).
-- 2026-12-18: first milestone built (see First milestone): backend, cards for the four lines, fake master, tests. Not committed.
+- 2026-12-18: first milestone built (see First milestone): backend, cards for the four lines, fake master, tests. Pushed to GitHub `main` on 2026-12-19.
 
 ## Handover (2026-12-18)
-- **This repo** (`honggij/artiq_calibration_hub`, `/home/ely/artiq_calibration_hub`): this doc and the first milestone (`calibration_hub/`, `tests/`, README), all uncommitted. Tests: `/home/ely/rayquaza/.shell_env/bin/python3 -m pytest tests`.
+- **This repo** (`honggij/artiq_calibration_hub`, `/home/ely/artiq_calibration_hub`): this doc and the first milestone (`calibration_hub/`, `tests/`, README), on `main`, pushed to GitHub (2026-12-19; git pushes as the collaborator account `ngc549672-tech`, stored in `~/.git-credentials`). Tests: `/home/ely/rayquaza/.shell_env/bin/python3 -m pytest tests`.
 - **rayquaza** (GitLab, `/home/ely/rayquaza`): work on branch `calibration-save`, branched from `BaRTv1`; not pushed. The ARTIQ master on this PC runs straight from this checkout, so the checked-out branch is what experiments run. Tests: run each `repository/test/test_*.py` with `PYTHONPATH=/home/ely/rayquaza:/home/ely/rayquaza/external_util/artiq-helper` (`test_operation_config_helpers` needs real ARTIQ).
 - **artiq-helper** (GitHub `honggij/artiq-helper`, submodule at `rayquaza/external_util/artiq-helper`, loaded from the checkout via `PYTHONPATH`): `main`, 2 commits ahead of GitHub (`publish_fit`/viewer options, fit covariance). Tests: `python3 -m unittest discover -s tests`.
 - **Next, in order:**
