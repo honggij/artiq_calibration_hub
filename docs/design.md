@@ -81,6 +81,12 @@ Found on 2026-12-18: only `camera/camera_detection_calibration.py` and `camera/c
   - Config is a Python module, `config.py`: one entry per dataset key, plus `CARDS_1762` grouping them per line.
   - Checked: 25 tests (decoding, state handling, cards, Subscriber against a sipyco `Publisher`, offline/reconnect, WebSocket push); fake master end to end in a browser (live update with flash, master-offline banner, reconnect); one-shot read-only decode of the real master's `datasets` (both `upper0` records decode, the other six "not saved yet").
 
+## Queue panel (built 2026-12-19)
+- `schedule.py` follows the master's `schedule` notifier with a second Subscriber on 3250 (same reconnect loop as `datasets`); every change pushes a snapshot.
+- The panel lists every run: RID, status, class and file, pipeline, priority, due date (and flush). Order: running, then other active statuses (paused, run_done, analyzing, deleting, prepare_done, preparing, flushing), then pending runs in the scheduler's order (`Run.priority_key`: runs already due before runs due later, then higher priority, no due date as 0, earlier due date, lower RID). The running row is highlighted; the heading counts running and pending runs.
+- Master offline: the last known queue stays, marked as such. Arguments are not shown.
+- The fake master publishes a made-up `schedule` (classes named `Fake…`); with `--demo-interval`, each 1762 record is saved by a run that is "running" in the queue with the same RID, with two runs pending behind it and one low-priority run due in 10 minutes.
+
 ## Display
 - One card per calibration: headline values, age from `calibrated_at`, delta vs the previous value, flash on live update, an "All fields" JSON tree; from v2, the recalibrate button and "queued as RID n" while it waits.
 - Staleness by card colour only (green / amber / red, with icon and label). No Slack or email alerts.
@@ -143,5 +149,5 @@ Found on 2026-12-18: only `camera/camera_detection_calibration.py` and `camera/c
 - **Next, in order:**
   1. ~~Hub backend: the `datasets` subscriber and decoding of `calibration.1762.*`, tested against a local or fake master.~~ Done.
   2. ~~Config and cards for the four lines (First milestone), with the WebSocket feed to a minimal page.~~ Done, with the "All fields" JSON tree and the raw section (2026-12-19, see Display).
-  3. ~~`changes` table for deltas and history~~ (done 2026-12-19, see Storage); then the queue panel to finish v1.
+  3. ~~`changes` table for deltas and history~~ (done 2026-12-19, see Storage); ~~then the queue panel~~ (done 2026-12-19, see Queue panel). Left for v1: the camera calibration card, aliases for renamed keys (deferred), deployment as a service.
   4. In rayquaza, in parallel: add `load_1762_calibration()` to the remaining shelving experiments; save π-times and the other lines on the setup.

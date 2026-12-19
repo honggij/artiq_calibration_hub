@@ -68,6 +68,22 @@
   .history-body tr.current td { font-weight: 600; }
   .history-body .note { color: var(--muted); margin-top: 4px; }
 
+  /* Queue panel (the master's schedule) */
+  #queue { margin: 0 24px 8px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; overflow-x: auto; }
+  #queue table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  #queue th, #queue td { text-align: left; vertical-align: top; padding: 7px 12px; border-top: 1px solid var(--line); }
+  #queue th { border-top: none; color: var(--muted); font-size: 12px; font-weight: 600; background: var(--grey-bg); }
+  #queue td.rid { font-family: ui-monospace, monospace; }
+  #queue td .file { display: block; color: var(--muted); font-size: 12px; font-family: ui-monospace, monospace; }
+  #queue td.num, #queue th.num { text-align: right; }
+  #queue tr.running td { background: var(--green-bg); }
+  #queue tr.running td.rid { box-shadow: inset 4px 0 0 var(--green); }
+  #queue .status { font-size: 12px; padding: 1px 8px; border-radius: 9px; font-weight: 600; background: var(--grey-bg); color: var(--grey); white-space: nowrap; }
+  #queue .status.running { background: var(--green); color: #fff; }
+  #queue .status.active { background: #e8edfb; color: var(--accent); }
+  #queue .waiting { color: var(--muted); }
+  #queue .empty, #queue .note { padding: 10px 12px; color: var(--muted); font-style: italic; }
+
   /* Raw section */
   #raw { margin: 0 24px 24px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
   #raw table { width: 100%; border-collapse: collapse; }
@@ -92,6 +108,8 @@
 <div id="banner"></div>
 <h2>1762 lines</h2>
 <div id="cards"></div>
+<h2>Experiment queue <span class="count" id="queue-count"></span></h2>
+<div id="queue"></div>
 <h2>Other persistent datasets <span class="count" id="raw-count"></span></h2>
 <div id="raw"></div>
 <footer id="footer"></footer>
@@ -336,6 +354,47 @@ function rawValue(entry) {
   return cell;
 }
 
+// Statuses between pending and gone, shown as active (artiq/master/scheduler.py, RunStatus)
+const ACTIVE = ["flushing", "preparing", "prepare_done", "paused", "run_done", "analyzing", "deleting"];
+
+function formatDue(due) {
+  if (due === null) return {text: "—", waiting: false};
+  const seconds = due - (Date.now() / 1000 + clockOffset);
+  if (seconds <= 0) return {text: "due", waiting: false};
+  const text = seconds < 3600 ? "in " + Math.ceil(seconds / 60) + " min" : formatSeen(due);
+  return {text, waiting: true};
+}
+
+function renderQueue(queue) {
+  const container = document.getElementById("queue");
+  const pending = queue.runs.filter((run) => run.status === "pending").length;
+  document.getElementById("queue-count").textContent = queue.runs.length
+    ? "(" + queue.running.length + " running, " + pending + " pending" + (queue.connected ? "" : ", last known") + ")"
+    : "";
+  if (!queue.runs.length) {
+    container.replaceChildren(el("div", "empty", queue.connected ? "Nothing running or queued." : "No schedule received: master offline."));
+    return;
+  }
+  const table = el("table");
+  const head = el("tr");
+  for (const title of ["RID", "Status", "Experiment", "Pipeline", "Priority", "Due"]) head.append(el("th", title === "Priority" ? "num" : "", title));
+  table.append(head);
+  for (const run of queue.runs) {
+    const row = el("tr", run.status === "running" ? "running" : "");
+    const status = el("td");
+    status.append(el("span", "status " + (run.status === "running" ? "running" : ACTIVE.includes(run.status) ? "active" : ""), run.status.replace("_", " ")));
+    const experiment = el("td");
+    experiment.append(el("span", "", run.class_name || "?"));
+    if (run.file) experiment.append(el("span", "file", run.file));
+    const due = formatDue(run.due_date);
+    row.append(el("td", "rid", String(run.rid)), status, experiment, el("td", "", run.pipeline),
+               el("td", "num", String(run.priority)), el("td", due.waiting ? "waiting" : "", due.text + (run.flush ? " · flush" : "")));
+    table.append(row);
+  }
+  container.replaceChildren(table);
+  if (!queue.connected) container.append(el("div", "note", "Master offline: the last known queue."));
+}
+
 function renderRaw(entries, changed) {
   const container = document.getElementById("raw");
   document.getElementById("raw-count").textContent = "(" + entries.length + ")";
@@ -387,6 +446,7 @@ function render(changed) {
     }
     container.append(node);
   }
+  renderQueue(snapshot.queue);
   renderRaw(snapshot.raw, changed);
 
   const master = snapshot.master;

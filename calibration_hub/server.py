@@ -1,4 +1,4 @@
-"""The hub: subscribes to the master's `datasets` notifier and pushes cards to browsers over a WebSocket.
+"""The hub: subscribes to the master's `datasets` and `schedule` notifiers and pushes cards to browsers over a WebSocket.
 
 Read-only: it connects to the notifier port (3250) only. It never opens the
 control port (3251) and never changes a dataset.
@@ -13,6 +13,7 @@ from aiohttp import web, WSMsgType
 from sipyco.sync_struct import Subscriber
 
 from .cards import build_cards_1762, build_raw
+from .schedule import ScheduleState, build_queue
 from .summary import jsonable
 
 logger = logging.getLogger(__name__)
@@ -22,11 +23,13 @@ RECONNECT_DELAY = 5.0  # seconds between attempts while the master is offline
 
 
 class Hub:
-    def __init__(self, master_host, master_port, state):
+    def __init__(self, master_host, master_port, state, schedule=None):
         self.master_host = master_host
         self.master_port = master_port
         self.state = state
         self.state.listeners.append(self._state_changed)
+        self.schedule = schedule if schedule is not None else ScheduleState()
+        self.schedule.listeners.append(self._schedule_changed)
         self.sockets = set()
         self.connection_changed_at = time.time()
         self._was_connected = False
@@ -35,23 +38,31 @@ class Hub:
 
     async def subscribe_forever(self):
         """Keep a Subscriber connected to the master's `datasets`, reconnecting while it is offline."""
+        await self._follow("datasets", self.state)
+
+    async def subscribe_schedule_forever(self):
+        """The same for the master's `schedule` (the queue panel)."""
+        await self._follow("schedule", self.schedule)
+
+    async def _follow(self, notifier, target):
+        """Keep a Subscriber to one notifier connected; target has init, on_mod and disconnected."""
         while True:
-            subscriber = Subscriber("datasets", self.state.init, self.state.on_mod)
+            subscriber = Subscriber(notifier, target.init, target.on_mod)
             try:
                 await subscriber.connect(self.master_host, self.master_port)
             except OSError as error:
                 logger.debug("master %s:%s not reachable: %s", self.master_host, self.master_port, error)
                 await asyncio.sleep(RECONNECT_DELAY)
                 continue
-            logger.info("subscribed to datasets on %s:%s", self.master_host, self.master_port)
+            logger.info("subscribed to %s on %s:%s", notifier, self.master_host, self.master_port)
             try:
                 await subscriber.receive_task
             except Exception:
-                logger.error("datasets subscriber failed", exc_info=True)
+                logger.error("%s subscriber failed", notifier, exc_info=True)
             finally:
                 await subscriber.close()
-            logger.warning("lost the master's datasets notifier")
-            self.state.disconnected()
+            logger.warning("lost the master's %s notifier", notifier)
+            target.disconnected()
             await asyncio.sleep(RECONNECT_DELAY)
 
     def snapshot(self, changed=()):
@@ -64,6 +75,7 @@ class Hub:
             },
             "cards_1762": build_cards_1762(self.state),
             "raw": build_raw(self.state),
+            "queue": build_queue(self.schedule),
             "changed": list(changed),
             "server_time": time.time(),
         }
@@ -74,6 +86,12 @@ class Hub:
             self.connection_changed_at = time.time()
         if changed:
             logger.info("changed: %s", ", ".join(changed))
+        self._push(changed)
+
+    def _schedule_changed(self):
+        self._push([])
+
+    def _push(self, changed):
         message = encode(self.snapshot(changed))
         for ws in list(self.sockets):
             asyncio.ensure_future(_send(ws, message))
@@ -103,10 +121,12 @@ class Hub:
         app.router.add_static("/static/", STATIC_DIR)
 
         async def start_subscriber(app):
-            app["subscriber"] = asyncio.ensure_future(self.subscribe_forever())
+            app["subscribers"] = [asyncio.ensure_future(self.subscribe_forever()),
+                                  asyncio.ensure_future(self.subscribe_schedule_forever())]
 
         async def stop_subscriber(app):
-            app["subscriber"].cancel()
+            for task in app["subscribers"]:
+                task.cancel()
             for ws in list(self.sockets):
                 await ws.close()
 

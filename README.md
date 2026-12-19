@@ -1,14 +1,15 @@
 # Calibration Hub
 
 A read-only web page with the current calibrations of Rayquaza's ARTIQ system.
-The backend subscribes to the ARTIQ master's `datasets` notifier (port 3250),
-decodes the calibration records and pushes cards to the browser over a
-WebSocket. It never connects to the control port (3251) and never changes a
+The backend subscribes to the ARTIQ master's `datasets` and `schedule`
+notifiers (port 3250), decodes the calibration records and pushes cards and
+the experiment queue to the browser over a WebSocket. It never connects to the control port (3251) and never changes a
 dataset. Design and decisions: [docs/design.md](docs/design.md).
 
 So far: the four 1762 lines (`calibration.1762.<transition>.{line_offset,pi_time}`),
 each with an "All fields" tree of its whole record, and a raw section listing
-every other persistent dataset.
+every other persistent dataset, and the experiment queue (running RID and
+the pending runs, in the order the scheduler picks them).
 
 ## Running
 
@@ -32,8 +33,9 @@ dataset, so "Δ vs previous" survives a restart of the hub, the cards show
 the last known values while the master is offline, and each card has a History
 of its last 10 changes. Back it up with `results/`.
 
-For development, a fake master that serves a copy of `dataset_db.pyon` on port
-3290 and saves a demo 1762 record every 5 s:
+For development, a fake master that serves a copy of `dataset_db.pyon` and a
+made-up queue on port 3290, and saves a demo 1762 record every 5 s (each from a
+run that is "running" in the queue, with the same RID):
 
 ```bash
 cp $RAYQUAZA/dataset_db.pyon /tmp/dataset_db_copy.pyon
@@ -61,6 +63,7 @@ $PY -m pytest tests
 - `calibration_hub/cards.py`: the card data the page shows (display units, dead time, delta) and the raw section.
 - `calibration_hub/store.py`: the SQLite changes table.
 - `calibration_hub/summary.py`: JSON-safe views of any dataset value (NaN, numpy arrays, JSON strings).
-- `calibration_hub/server.py`: the Subscriber loop (reconnects while the master is offline) and the aiohttp app (`/`, `/ws`).
-- `calibration_hub/fake_master.py`: a `datasets` notifier for development.
+- `calibration_hub/schedule.py`: the experiment queue from the `schedule` notifier.
+- `calibration_hub/server.py`: the Subscriber loops (reconnects while the master is offline) and the aiohttp app (`/`, `/ws`).
+- `calibration_hub/fake_master.py`: `datasets` and `schedule` notifiers for development.
 - `calibration_hub/static/index.html`: the page (plain JavaScript, no build step).

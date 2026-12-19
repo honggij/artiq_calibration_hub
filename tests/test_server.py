@@ -158,3 +158,36 @@ def test_websocket_raw_section_is_strict_json():
             await publisher.stop()
 
     asyncio.run(scenario())
+
+
+def test_websocket_pushes_the_queue():
+    from calibration_hub.fake_master import schedule_entry
+
+    async def scenario():
+        datasets = Notifier({})
+        schedule = Notifier({5: schedule_entry("a.py", "A", status="running"), 6: schedule_entry("b.py", "B")})
+        publisher = Publisher({"datasets": datasets, "schedule": schedule})
+        await publisher.start("127.0.0.1", 0)
+        port = publisher.server.sockets[0].getsockname()[1]
+        hub = Hub("127.0.0.1", port, DatasetState(CALIBRATIONS))
+        client = TestClient(TestServer(hub.make_app()))
+        await client.start_server()
+        try:
+            await wait_for(lambda: hub.state.connected and hub.schedule.connected)
+            ws = await client.ws_connect("/ws")
+            snapshot = await next_snapshot(ws)
+            assert snapshot["queue"]["running"] == [5]
+            assert [run["rid"] for run in snapshot["queue"]["runs"]] == [5, 6]
+
+            del schedule[5]
+            schedule[6]["status"] = "running"
+            snapshot = await next_snapshot(ws)
+            while snapshot["queue"]["running"] != [6]:  # one push per mod
+                snapshot = await next_snapshot(ws)
+            assert [run["rid"] for run in snapshot["queue"]["runs"]] == [6]
+            await ws.close()
+        finally:
+            await client.close()
+            await publisher.stop()
+
+    asyncio.run(scenario())
