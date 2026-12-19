@@ -17,9 +17,12 @@ class DatasetState:
     `datasets` is the Subscriber's target. For each watched key, `current`
     holds the value now (None: no such dataset) and `previous` the value it
     had before its last change while the hub was running (lost on restart;
-    the `changes` table will keep it later). Listeners are called with the
-    list of watched keys that changed, or an empty list when only the
-    connection changed.
+    the `changes` table will keep it later).
+
+    The other persistent datasets (the raw section) are followed too, in
+    `raw`: key -> value. Broadcast-only datasets, which scans change on every
+    point, are not. Listeners are called with the list of keys that changed
+    (watched or raw), or an empty list when only the connection changed.
     """
 
     def __init__(self, watched_keys):
@@ -28,6 +31,7 @@ class DatasetState:
         self.current = {key: None for key in self.watched_keys}
         self.previous = {key: None for key in self.watched_keys}
         self.changed_at = {key: None for key in self.watched_keys}  # time.time() of the last change seen
+        self.raw = {}  # persistent datasets that aren't watched: key -> value
         self.connected = False
         self.listeners = []
 
@@ -38,6 +42,7 @@ class DatasetState:
         self.datasets = struct
         self.connected = True
         changed = self._refresh(self.watched_keys)
+        changed += self._refresh_raw(self.datasets)
         self._notify(changed)
         return self.datasets
 
@@ -48,6 +53,14 @@ class DatasetState:
         key = changed_key(mod)
         if key in self.current:
             self._notify(self._refresh([key]))
+        elif key in self.raw or _is_persistent(self.datasets.get(key)):
+            # A mod with a path changes the value in place, so it can't be compared: always a change.
+            entry = self.datasets.get(key)
+            if _is_persistent(entry):
+                self.raw[key] = entry[1]
+            else:
+                del self.raw[key]  # deleted, or no longer persistent
+            self._notify([key])
 
     def disconnected(self):
         self.connected = False
@@ -76,6 +89,15 @@ class DatasetState:
                 changed.append(key)
         return changed
 
+    def _refresh_raw(self, datasets):
+        """Rebuild `raw` from the whole database; returns the keys that appeared, went or changed."""
+        raw = {key: entry[1] for key, entry in datasets.items()
+               if key not in self.current and _is_persistent(entry)}
+        changed = [key for key in sorted(set(raw) | set(self.raw))
+                   if key not in raw or key not in self.raw or not _same(raw[key], self.raw[key])]
+        self.raw = raw
+        return changed
+
     def _notify(self, changed):
         for listener in self.listeners:
             listener(changed)
@@ -88,9 +110,15 @@ def changed_key(mod):
     return mod.get("key")
 
 
+def _is_persistent(entry):
+    """Whether a `datasets` entry, (persist, value) or None, is a persistent dataset."""
+    return entry is not None and bool(entry[0])
+
+
 def _same(a, b):
-    # Watched values are JSON strings; anything else (arrays) is compared by identity
-    # so a numpy array never ends up in a truth test.
-    if isinstance(a, str) and isinstance(b, str):
-        return a == b
+    # Strings and plain scalars are compared by value; anything else (arrays, lists)
+    # by identity, so a numpy array never ends up in a truth test.
+    plain = (str, bool, int, float)
+    if isinstance(a, plain) and isinstance(b, plain) and type(a) is type(b):
+        return a == b or (a != a and b != b)  # NaN equals NaN here
     return a is b

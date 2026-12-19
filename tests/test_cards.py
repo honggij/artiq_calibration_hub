@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from calibration_hub.cards import build_cards_1762
+from calibration_hub.cards import build_cards_1762, build_raw
 from calibration_hub.config import CALIBRATIONS, CARDS_1762
 from calibration_hub.state import DatasetState
 
@@ -92,3 +92,43 @@ def test_broken_record_still_makes_a_card():
     assert pi["saved"] is True and pi["value"] is None
     assert pi["problems"][0].startswith("not valid JSON")
     assert pi["dead_time"] is None
+
+
+def test_fields_hold_the_whole_record():
+    fit = {"model": "rabi_flop", "params": {"t0": 1.4e-6, "pi_time": 28e-6}, "errors": {"t0": float("nan")}}
+    cards = cards_for({PI: record(29.5e-6, "s", fit=fit, settings={"probe_attenuation": 14.0})})
+    fields = cards["upper0"]["pi_time"]["fields"]
+    assert fields["type"] == "json"
+    assert fields["value"]["settings"] == {"probe_attenuation": 14.0}
+    assert fields["value"]["fit"]["errors"]["t0"] == "NaN"  # JSON-safe for the browser
+    assert cards["upper0"]["line_offset"]["fields"] is None  # not saved
+
+
+def test_fields_of_a_record_that_is_not_json():
+    cards = cards_for({OFFSET: 12.5})
+    offset = cards["upper0"]["line_offset"]
+    assert offset["fields"] == {"type": "number", "value": 12.5}
+    assert offset["problems"]
+
+
+def test_non_finite_value_is_a_problem_not_a_number():
+    cards = cards_for({OFFSET: json.dumps({"value": -7.2e6, "error": float("inf"), "unit": "Hz",
+                                           "calibrated_at": "2026-12-18T17:41:09-05:00"})})
+    offset = cards["upper0"]["line_offset"]
+    assert offset["value"] == pytest.approx(-7200.0)
+    assert offset["error"] is None
+    assert "error is inf" in offset["problems"]
+
+
+def test_raw_section_lists_the_other_persistent_datasets():
+    state = DatasetState(CALIBRATIONS)
+    state.apply({"action": "init", "struct": {
+        OFFSET: (True, record(-7.2e6, "Hz")),
+        "system.dax_x": (True, 3),
+        "ion_count_calibration": (True, '{"threshold": 12}'),
+        "scan_x": (False, 1.0),
+    }})
+    assert build_raw(state) == [
+        {"key": "ion_count_calibration", "type": "json", "value": {"threshold": 12}},
+        {"key": "system.dax_x", "type": "number", "value": 3},
+    ]

@@ -18,12 +18,14 @@ def setitem(key, value, persist=True):
     return {"action": "setitem", "path": [], "key": key, "value": (persist, value)}
 
 
-def test_init_reads_watched_keys_and_ignores_others():
-    state, calls = make_state({KEY: (True, "a"), "cmos_background_image": (True, np.zeros((2, 2)))})
+def test_init_reads_watched_keys_and_the_other_persistent_ones():
+    image = np.zeros((2, 2))
+    state, calls = make_state({KEY: (True, "a"), "cmos_background_image": (True, image), "scan_x": (False, 1.0)})
     assert state.connected
     assert state.current == {KEY: "a", OTHER: None}
     assert state.previous == {KEY: None, OTHER: None}
-    assert calls == [[KEY]]
+    assert state.raw == {"cmos_background_image": image}
+    assert calls == [[KEY, "cmos_background_image"]]
 
 
 def test_new_value_keeps_the_previous_one():
@@ -83,3 +85,43 @@ def test_changed_key():
     assert changed_key({"action": "setitem", "path": [], "key": KEY, "value": (True, "a")}) == KEY
     assert changed_key({"action": "delitem", "path": [], "key": KEY}) == KEY
     assert changed_key({"action": "setitem", "path": [KEY, 1], "key": 3, "value": 0}) == KEY
+
+
+# The raw section: persistent datasets that aren't watched
+
+def test_raw_follows_persistent_datasets_only():
+    state, calls = make_state({})
+    state.apply(setitem("system.dax_x", 3))
+    assert state.raw == {"system.dax_x": 3}
+    assert calls[-1] == ["system.dax_x"]
+    state.apply(setitem("scan_y", 1.0, persist=False))
+    assert "scan_y" not in state.raw
+    assert calls[-1] == ["system.dax_x"]  # no notification for a broadcast dataset
+
+
+def test_raw_delete_and_persist_flag_change():
+    state, calls = make_state({"a": (True, 1), "b": (True, 2)})
+    state.apply({"action": "delitem", "path": [], "key": "a"})
+    assert state.raw == {"b": 2}
+    assert calls[-1] == ["a"]
+    state.apply(setitem("b", 2, persist=False))  # no longer persistent: leaves the raw section
+    assert state.raw == {}
+    assert calls[-1] == ["b"]
+
+
+def test_raw_in_place_mutation_notifies():
+    state, calls = make_state({"cal_array": (True, np.arange(3))})
+    state.apply({"action": "setitem", "path": ["cal_array", 1], "key": 0, "value": 7})
+    assert state.raw["cal_array"][0] == 7
+    assert calls[-1] == ["cal_array"]
+
+
+def test_raw_reconnect_reports_only_what_changed():
+    state, calls = make_state({"a": (True, 1), "b": (True, "x"), "c": (True, float("nan"))})
+    state.disconnected()
+    state.apply({"action": "init", "struct": {"a": (True, 1), "b": (True, "y"), "c": (True, float("nan")),
+                                              "d": (True, 0.5)}})
+    assert calls[-1] == ["b", "d"]
+    state.apply({"action": "init", "struct": {"a": (True, 1)}})
+    assert calls[-1] == ["b", "c", "d"]
+    assert state.raw == {"a": 1}

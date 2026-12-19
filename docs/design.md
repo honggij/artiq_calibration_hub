@@ -86,6 +86,11 @@ Found on 2026-12-18: only `camera/camera_detection_calibration.py` and `camera/c
 - Staleness by card colour only (green / amber / red, with icon and label). No Slack or email alerts.
 - Deviation flag: a value further from the previous one than the config's deviation limit is flagged on the card, separately from staleness.
 - Raw section for persistent datasets not in the config (for example leftover `ion_count_calibration` from before the rename to Camera Detection Calibration, `system.dax_*`).
+- **Built 2026-12-19 ("All fields" tree and raw section):**
+  - Each saved quantity has a collapsible "All fields" tree of its whole record as saved (SI values, `fit`, `settings`), not only the fields the card shows. Opened nodes stay open across live updates and the 30 s redraw; nested nodes are built only when opened.
+  - The raw section is a table (dataset, type, value) of every persistent dataset that isn't in the config, sorted by key. JSON strings, dicts and lists are shown as a one-line preview that expands into a tree. Numpy arrays with up to 16 elements are sent in full; larger ones only as dtype and shape (`cmos_background_image` is 512×512). Strings over 2000 characters are cut.
+  - `DatasetState.raw` follows persistent datasets only: a change to a broadcast-only dataset (every scan point) sends nothing to the browser. A persistent dataset changed in place (`mutate_dataset`) always counts as a change.
+  - Everything sent to the browser goes through `summary.jsonable()`: NaN and ±inf become the strings `"NaN"`, `"inf"`, `"-inf"` (the browser's `JSON.parse` rejects them, which would have stopped every update). A record whose `value` or `error` isn't finite shows it as a problem instead of a number.
 - Calibration format changes: missing fields shown as missing (the card doesn't break); renames handled by aliases; history kept under the old names.
 - Master offline: show the last known values with a clear "master offline" banner, and disable actions.
 
@@ -127,6 +132,6 @@ Found on 2026-12-18: only `camera/camera_detection_calibration.py` and `camera/c
 - **artiq-helper** (GitHub `honggij/artiq-helper`, submodule at `rayquaza/external_util/artiq-helper`, loaded from the checkout via `PYTHONPATH`): `main`, 2 commits ahead of GitHub (`publish_fit`/viewer options, fit covariance). Tests: `python3 -m unittest discover -s tests`.
 - **Next, in order:**
   1. ~~Hub backend: the `datasets` subscriber and decoding of `calibration.1762.*`, tested against a local or fake master.~~ Done.
-  2. ~~Config and cards for the four lines (First milestone), with the WebSocket feed to a minimal page.~~ Done; still missing from the Display section: the "All fields" JSON tree and the raw section.
+  2. ~~Config and cards for the four lines (First milestone), with the WebSocket feed to a minimal page.~~ Done, with the "All fields" JSON tree and the raw section (2026-12-19, see Display).
   3. `changes` table for deltas and history; then the queue panel to finish v1.
   4. In rayquaza, in parallel: add `load_1762_calibration()` to the remaining shelving experiments; save π-times and the other lines on the setup.

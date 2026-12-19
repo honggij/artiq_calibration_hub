@@ -12,8 +12,8 @@ import time
 from aiohttp import web, WSMsgType
 from sipyco.sync_struct import Subscriber
 
-from .cards import build_cards_1762
-from .config import CALIBRATIONS
+from .cards import build_cards_1762, build_raw
+from .summary import jsonable
 
 logger = logging.getLogger(__name__)
 
@@ -63,6 +63,7 @@ class Hub:
                 "since": self.connection_changed_at,
             },
             "cards_1762": build_cards_1762(self.state),
+            "raw": build_raw(self.state),
             "changed": list(changed),
             "server_time": time.time(),
         }
@@ -73,7 +74,7 @@ class Hub:
             self.connection_changed_at = time.time()
         if changed:
             logger.info("changed: %s", ", ".join(changed))
-        message = json.dumps(self.snapshot(changed))
+        message = encode(self.snapshot(changed))
         for ws in list(self.sockets):
             asyncio.ensure_future(_send(ws, message))
 
@@ -87,7 +88,7 @@ class Hub:
         await ws.prepare(request)
         self.sockets.add(ws)
         try:
-            await ws.send_str(json.dumps(self.snapshot()))
+            await ws.send_str(encode(self.snapshot()))
             async for message in ws:  # the page sends nothing; this waits until it closes
                 if message.type == WSMsgType.ERROR:
                     break
@@ -112,6 +113,11 @@ class Hub:
         app.on_startup.append(start_subscriber)
         app.on_shutdown.append(stop_subscriber)
         return app
+
+
+def encode(snapshot):
+    """The snapshot as strict JSON: the browser's JSON.parse rejects NaN and Infinity."""
+    return json.dumps(jsonable(snapshot), allow_nan=False)
 
 
 async def _send(ws, message):

@@ -1,6 +1,7 @@
 """Turn the watched datasets into the cards the page shows (plain JSON-ready dicts)."""
 from .config import CALIBRATIONS, CARDS_1762
 from .records import decode_record, fit_param
+from .summary import summarize
 
 
 def build_cards_1762(state, cards=CARDS_1762, calibrations=CALIBRATIONS):
@@ -44,11 +45,13 @@ def build_quantity(state, key, calibrations=CALIBRATIONS):
         "delta": None,         # value - previous
         "deviated": False,     # |delta| > deviation_limit
         "changed_at": state.changed_at[key],
+        "fields": None,        # the whole record for the "All fields" tree (summarize())
     }
     raw = state.current[key]
     if raw is None:
         return quantity
     quantity["saved"] = True
+    quantity["fields"] = summarize(raw)
 
     record = decode_record(raw)
     quantity["calibrated_at"] = record["calibrated_at"]
@@ -90,3 +93,8 @@ def add_dead_time(quantity, raw, config):
         quantity["dead_time"] = t0 * config["scale"]
     if t0_error is not None:
         quantity["dead_time_error"] = t0_error * config["scale"]
+
+
+def build_raw(state):
+    """The raw section: every persistent dataset that isn't in the config, sorted by key."""
+    return [dict(key=key, **summarize(state.raw[key])) for key in sorted(state.raw)]
