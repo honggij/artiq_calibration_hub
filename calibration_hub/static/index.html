@@ -57,6 +57,17 @@
   .t-number { color: #3056d3; }
   .t-bool, .t-null { color: #9a4dc4; }
 
+  /* History of a quantity (the changes table) */
+  details.history { margin-top: 4px; font-size: 12px; }
+  details.history > summary { cursor: pointer; color: var(--accent); user-select: none; }
+  .history-body { margin-top: 4px; padding: 4px 8px 6px; background: var(--bg); border-radius: 6px; overflow-x: auto; }
+  .history-body table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  .history-body th { text-align: left; font-weight: 600; color: var(--muted); padding: 3px 6px 3px 0; }
+  .history-body td { padding: 2px 6px 2px 0; border-top: 1px solid var(--line); white-space: nowrap; }
+  .history-body td.num { text-align: right; }
+  .history-body tr.current td { font-weight: 600; }
+  .history-body .note { color: var(--muted); margin-top: 4px; }
+
   /* Raw section */
   #raw { margin: 0 24px 24px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
   #raw table { width: 100%; border-collapse: collapse; }
@@ -216,6 +227,7 @@ function renderQuantity(q, extraDetails) {
   if (!q.saved) {
     box.classList.add("missing");
     box.append(el("div", "value", "not saved yet"));
+    if (q.history && q.history.length) box.append(renderHistory(q));
     return {box, colour};
   }
 
@@ -241,7 +253,53 @@ function renderQuantity(q, extraDetails) {
   }
   if (q.problems.length) box.append(el("div", "problems", "⚠ " + q.problems.join("; ")));
   if (q.fields) box.append(jsonTree(q.fields.value, "card:" + q.key, "All fields"));
+  if (q.history && q.history.length) box.append(renderHistory(q));
   return {box, colour};
+}
+
+function formatSeen(seconds) {
+  const time = new Date(seconds * 1000);
+  const sameDay = time.toDateString() === new Date(Date.now() + clockOffset * 1000).toDateString();
+  const clock = time.toLocaleTimeString([], {hour: "2-digit", minute: "2-digit", second: "2-digit"});
+  return sameDay ? clock : time.toLocaleDateString([], {month: "short", day: "numeric"}) + " " + clock;
+}
+
+// The last changes of one quantity, newest first, from the hub's changes table
+function renderHistory(q) {
+  const details = makeDetails("hist:" + q.key, "history");
+  details.append(el("summary", "", "History (last " + q.history.length + ")"));
+  const body = el("div", "history-body");
+  const table = el("table");
+  const head = el("tr");
+  for (const title of ["Seen", "Value (" + q.unit + ")", "Δ", "RID"]) head.append(el("th", "", title));
+  table.append(head);
+  let inexact = false;
+  q.history.forEach((row, i) => {
+    const tr = el("tr", i === 0 ? "current" : "");
+    const seen = el("td", "", (row.time_exact ? "" : "≤ ") + formatSeen(row.time));
+    if (!row.time_exact) {
+      inexact = true;
+      seen.title = "Changed while the hub wasn't connected to the master: at some point before this time";
+    }
+    tr.append(seen);
+    if (row.deleted) {
+      tr.append(el("td", "", "deleted"), el("td", "", ""), el("td", "", ""));
+    } else {
+      let text = fmt(row.value, q.digits);
+      if (row.error !== null) text += " ± " + fmt(row.error, q.digits);
+      const value = el("td", "num", text);
+      if (row.problems.length) value.title = row.problems.join("; ");
+      // Δ against the next older row that has a value
+      const older = q.history.slice(i + 1).find((r) => !r.deleted && r.value !== null);
+      const delta = row.value !== null && older ? signed(row.value - older.value, q.digits) : "";
+      tr.append(value, el("td", "num", delta), el("td", "num", row.rid === null ? "—" : String(row.rid)));
+    }
+    table.append(tr);
+  });
+  body.append(table);
+  if (inexact) body.append(el("div", "note", "≤ changed while the hub wasn't connected to the master; the time is when it noticed."));
+  details.append(body);
+  return details;
 }
 
 function deadTimeText(q) {

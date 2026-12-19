@@ -132,3 +132,36 @@ def test_raw_section_lists_the_other_persistent_datasets():
         {"key": "ion_count_calibration", "type": "json", "value": {"threshold": 12}},
         {"key": "system.dax_x", "type": "number", "value": 3},
     ]
+
+
+# History from the changes table
+
+from calibration_hub.cards import HISTORY_LENGTH
+from calibration_hub.store import Store
+
+
+def test_history_in_display_units_newest_first(tmp_path):
+    state = DatasetState(CALIBRATIONS, Store(str(tmp_path / "hub.sqlite")))
+    state.apply({"action": "init", "struct": {OFFSET: (True, record(-7.2425e6, "Hz", rid=1))}})
+    for key, value in [(OFFSET, record(-7.2430e6, "Hz", rid=2)), (OFFSET, "not json")]:
+        state.apply({"action": "setitem", "path": [], "key": key, "value": (True, value)})
+    state.apply({"action": "delitem", "path": [], "key": OFFSET})
+    offset = {c["transition"]: c for c in build_cards_1762(state)}["upper0"]["line_offset"]
+    history = offset["history"]
+    assert [row["deleted"] for row in history] == [True, False, False, False]
+    assert history[1]["value"] is None and history[1]["problems"]  # "not json"
+    assert history[2]["value"] == pytest.approx(-7243.0) and history[2]["rid"] == 2
+    assert history[3]["value"] == pytest.approx(-7242.5) and history[3]["time_exact"] is False  # found at connection
+    assert history[2]["time_exact"] is True
+    json.dumps(history, allow_nan=False)
+
+
+def test_history_length_and_no_store(tmp_path):
+    state = DatasetState(CALIBRATIONS, Store(str(tmp_path / "hub.sqlite")))
+    state.apply({"action": "init", "struct": {}})
+    for rid in range(HISTORY_LENGTH + 5):
+        state.apply({"action": "setitem", "path": [], "key": PI, "value": (True, record(29e-6 + rid * 1e-8, "s", rid=rid))})
+    pi = {c["transition"]: c for c in build_cards_1762(state)}["upper0"]["pi_time"]
+    assert len(pi["history"]) == HISTORY_LENGTH
+    assert pi["history"][0]["rid"] == HISTORY_LENGTH + 4
+    assert cards_for({})["upper0"]["pi_time"]["history"] is None  # --no-db

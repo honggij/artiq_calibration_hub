@@ -28,8 +28,9 @@ $PY -m calibration_hub --db $RAYQUAZA/calibration_hub.sqlite
 ```
 
 The changes table (SQLite) keeps one row per change of every persistent
-dataset, so "Δ vs previous" survives a restart of the hub, and the cards show
-the last known values while the master is offline. Back it up with `results/`.
+dataset, so "Δ vs previous" survives a restart of the hub, the cards show
+the last known values while the master is offline, and each card has a History
+of its last 10 changes. Back it up with `results/`.
 
 For development, a fake master that serves a copy of `dataset_db.pyon` on port
 3290 and saves a demo 1762 record every 5 s:

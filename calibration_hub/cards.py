@@ -1,7 +1,13 @@
 """Turn the watched datasets into the cards the page shows (plain JSON-ready dicts)."""
+import logging
+
 from .config import CALIBRATIONS, CARDS_1762
 from .records import decode_record, fit_param
 from .summary import summarize
+
+logger = logging.getLogger(__name__)
+
+HISTORY_LENGTH = 10  # changes per quantity sent to the page, newest first
 
 
 def build_cards_1762(state, cards=CARDS_1762, calibrations=CALIBRATIONS):
@@ -46,6 +52,7 @@ def build_quantity(state, key, calibrations=CALIBRATIONS):
         "deviated": False,     # |delta| > deviation_limit
         "changed_at": state.changed_at[key],
         "fields": None,        # the whole record for the "All fields" tree (summarize())
+        "history": build_history(state.store, key, config),
     }
     raw = state.current[key]
     if raw is None:
@@ -98,3 +105,31 @@ def add_dead_time(quantity, raw, config):
 def build_raw(state):
     """The raw section: every persistent dataset that isn't in the config, sorted by key."""
     return [dict(key=key, **summarize(state.raw[key])) for key in sorted(state.raw)]
+
+
+def build_history(store, key, config):
+    """The last HISTORY_LENGTH changes of one quantity from the changes table, newest first; None without one.
+
+    Each row: time (when the hub saw it), time_exact (False: found on
+    (re)connection, so it changed at some point before `time`), deleted,
+    value and error in display units, rid, calibrated_at and problems.
+    """
+    if store is None:
+        return None
+    try:
+        changes = store.history(key, HISTORY_LENGTH)
+    except Exception:
+        logger.error("changes table: history of %s failed", key, exc_info=True)
+        return None
+    rows = []
+    for change in changes:
+        row = {"time": change["time"], "time_exact": change["time_exact"], "deleted": change["deleted"],
+               "value": None, "error": None, "rid": None, "calibrated_at": None, "problems": []}
+        if not change["deleted"]:
+            record = decode_record(change["value"])
+            row["rid"] = record["rid"]
+            row["calibrated_at"] = record["calibrated_at"]
+            row["problems"] = list(record["problems"])
+            row["value"], row["error"] = to_display(record, config, row["problems"])
+        rows.append(row)
+    return rows

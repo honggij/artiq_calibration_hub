@@ -111,6 +111,7 @@ Found on 2026-12-18: only `camera/camera_detection_calibration.py` and `camera/c
   - "Previous" is the most recent earlier value that differs from the current one (A, B, A gives B); after a deletion, the deleted value.
   - On startup the cards start from their last stored values, shown with the "master offline" banner until the master answers. The raw section starts empty until then.
   - Store errors are logged, never raised: a Subscriber callback that raises would end the subscription, so a broken file costs history, not the live page.
+  - **History list (2026-12-19):** each quantity on a card has a collapsible "History" of its last 10 changes from the table, newest first: when the hub saw it, value ± error in display units, Δ to the next older value, RID; deletions shown as such, values that don't decode with their problems as a tooltip. Rows with `time_exact = 0` are marked "≤" with a note. The rows go in every snapshot (a few KB), not through a separate endpoint, so they update live. Not shown with `--no-db`. A first piece of v3's trends.
 
 ## Deployment and development
 - Runs on the ARTIQ PC as an auto-started, auto-restarting service in the nix environment.
