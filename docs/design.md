@@ -13,7 +13,7 @@ Goals, in order:
 - **Port 3251, control (sipyco RPC), actions only (v2):** `master_schedule.submit` (also `get_status`, `delete`, `request_termination`) and `master_experiment_db.examine` (argument declarations, used to check presets). Use `AsyncioClient` (or run the blocking `Client` in a thread).
 - **Checked against the installed ARTIQ (2026-12-18):** notifiers `schedule`, `devices`, `datasets`, `explist`, `explist_status`; RPC targets `master_config`, `master_device_db`, `master_dataset_db`, `master_schedule`, `master_experiment_db`. Signatures: `submit(pipeline_name, expid, priority=0, due_date=None, flush=False)`, `examine(filename, use_repository=True, revision=None)`.
 - **`datasets` entry format (installed ARTIQ, checked 2026-12-18):** `key → (persist, value)` tuples (`artiq/master/databases.py`, `DatasetDB`). Subscribe with sipyco's `sync_struct.Subscriber` (sipyco 1.8 is in the nix environment): the first message is the whole database, then only modifications.
-- The master keeps persistent datasets in `dataset_db.pyon` in its working folder (`/home/ely/rayquaza`, no `--dataset-db`), autosaved every 30 s and on exit. The hub reads them through the notifier, never from the file.
+- The master keeps persistent datasets in `dataset_db.pyon` in its working folder (the rayquaza checkout, no `--dataset-db`), autosaved every 30 s and on exit. The hub reads them through the notifier, never from the file.
 - **`results/YYYY-MM-DD/HH/<RID>-<Class>.h5`:** history and backfill.
 - The hub never calls `master_dataset_db.set`/`delete`: no dataset editing from the browser, in any version.
 
@@ -72,7 +72,7 @@ Found on 2026-12-18: only `camera/camera_detection_calibration.py` and `camera/c
 - Config entries for those eight datasets (titles, units, age and deviation limits).
 - Developed against a local master or the fake master, publishing records in the format above.
 - **Built 2026-12-18** (`calibration_hub/`, see README):
-  - Backend in Python with **aiohttp** (3.8.1, already in rayquaza's nix env next to sipyco, both asyncio; no new dependency). Runs with `/home/ely/rayquaza/.shell_env/bin/python3 -m calibration_hub`; page on `127.0.0.1:8250`.
+  - Backend in Python with **aiohttp** (3.8.1, already in rayquaza's nix env next to sipyco, both asyncio; no new dependency). Runs with `$RAYQUAZA/.shell_env/bin/python3 -m calibration_hub` (`$RAYQUAZA`: the rayquaza checkout); page on `127.0.0.1:8250`.
   - `records.py` decodes a record; a missing or wrong-typed field becomes None plus a listed problem, never an exception (a `Subscriber` callback that raises stops the subscription). Naive `calibrated_at` is rejected. A missing RID is not a problem.
   - `state.py` (`DatasetState`) is the Subscriber's target: the whole `datasets` dict, plus current and previous value of each watched key. A mod changes one top-level key (`path[0]`, or `key` for root setitem/delitem). Re-init after a reconnect counts any difference as a change. Deleting a record shows "not saved yet" with the old value as previous.
   - "Delta vs previous" and the deviation flag use the previous value **in memory**: only changes seen while the hub runs, lost on restart, until the `changes` table exists.
@@ -122,8 +122,8 @@ Found on 2026-12-18: only `camera/camera_detection_calibration.py` and `camera/c
 - 2026-12-18: first milestone built (see First milestone): backend, cards for the four lines, fake master, tests. Pushed to GitHub `main` on 2026-12-19.
 
 ## Handover (2026-12-18)
-- **This repo** (`honggij/artiq_calibration_hub`, `/home/ely/artiq_calibration_hub`): this doc and the first milestone (`calibration_hub/`, `tests/`, README), on `main`, pushed to GitHub (2026-12-19; git pushes as the collaborator account `ngc549672-tech`, stored in `~/.git-credentials`). Tests: `/home/ely/rayquaza/.shell_env/bin/python3 -m pytest tests`.
-- **rayquaza** (GitLab, `/home/ely/rayquaza`): work on branch `calibration-save`, branched from `BaRTv1`; not pushed. The ARTIQ master on this PC runs straight from this checkout, so the checked-out branch is what experiments run. Tests: run each `repository/test/test_*.py` with `PYTHONPATH=/home/ely/rayquaza:/home/ely/rayquaza/external_util/artiq-helper` (`test_operation_config_helpers` needs real ARTIQ).
+- **This repo** (`honggij/artiq_calibration_hub`, cloned on the ARTIQ PC): this doc and the first milestone (`calibration_hub/`, `tests/`, README), on `main`, pushed to GitHub (2026-12-19). Tests: `$RAYQUAZA/.shell_env/bin/python3 -m pytest tests`.
+- **rayquaza** (GitLab, `$RAYQUAZA`): work on branch `calibration-save`, branched from `BaRTv1`; not pushed. The ARTIQ master on this PC runs straight from this checkout, so the checked-out branch is what experiments run. Tests: run each `repository/test/test_*.py` with `PYTHONPATH=$RAYQUAZA:$RAYQUAZA/external_util/artiq-helper` (`test_operation_config_helpers` needs real ARTIQ).
 - **artiq-helper** (GitHub `honggij/artiq-helper`, submodule at `rayquaza/external_util/artiq-helper`, loaded from the checkout via `PYTHONPATH`): `main`, 2 commits ahead of GitHub (`publish_fit`/viewer options, fit covariance). Tests: `python3 -m unittest discover -s tests`.
 - **Next, in order:**
   1. ~~Hub backend: the `datasets` subscriber and decoding of `calibration.1762.*`, tested against a local or fake master.~~ Done.
