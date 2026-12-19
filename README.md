@@ -6,7 +6,9 @@ decodes the calibration records and pushes cards to the browser over a
 WebSocket. It never connects to the control port (3251) and never changes a
 dataset. Design and decisions: [docs/design.md](docs/design.md).
 
-So far: the four 1762 lines (`calibration.1762.<transition>.{line_offset,pi_time}`).
+So far: the four 1762 lines (`calibration.1762.<transition>.{line_offset,pi_time}`),
+each with an "All fields" tree of its whole record, and a raw section listing
+every other persistent dataset.
 
 ## Running
 
@@ -47,7 +49,8 @@ $PY -m pytest tests
 
 - `calibration_hub/records.py`: decodes one JSON calibration record.
 - `calibration_hub/state.py`: the copy of the master's datasets, current and previous values of the watched keys.
-- `calibration_hub/cards.py`: the card data the page shows (display units, dead time, delta).
+- `calibration_hub/cards.py`: the card data the page shows (display units, dead time, delta) and the raw section.
+- `calibration_hub/summary.py`: JSON-safe views of any dataset value (NaN, numpy arrays, JSON strings).
 - `calibration_hub/server.py`: the Subscriber loop (reconnects while the master is offline) and the aiohttp app (`/`, `/ws`).
 - `calibration_hub/fake_master.py`: a `datasets` notifier for development.
 - `calibration_hub/static/index.html`: the page (plain JavaScript, no build step).

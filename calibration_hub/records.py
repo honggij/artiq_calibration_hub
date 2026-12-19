@@ -5,6 +5,7 @@ and settings (see "Conventions for experiments" in docs/design.md). Rayquaza
 writes them with save_1762_calibration() in repository/library/operation_config.py.
 """
 import json
+import math
 from datetime import datetime
 
 
@@ -41,10 +42,12 @@ def decode_record(raw):
         return record
 
     for name in ("value", "error"):
-        if _is_number(data.get(name)):
-            record[name] = float(data[name])
-        else:
+        if not _is_number(data.get(name)):
             problems.append("no {}".format(name))
+        elif not math.isfinite(data[name]):
+            problems.append("{} is {}".format(name, data[name]))
+        else:
+            record[name] = float(data[name])
 
     if isinstance(data.get("unit"), str):
         record["unit"] = data["unit"]
@@ -76,12 +79,16 @@ def fit_param(record, name):
     errors = fit.get("errors")
     value = params.get(name) if isinstance(params, dict) else None
     error = errors.get(name) if isinstance(errors, dict) else None
-    return (float(value) if _is_number(value) else None,
-            float(error) if _is_number(error) else None)
+    return (float(value) if _is_finite(value) else None,
+            float(error) if _is_finite(error) else None)
 
 
 def _is_number(x):
     return isinstance(x, (int, float)) and not isinstance(x, bool)
+
+
+def _is_finite(x):
+    return _is_number(x) and math.isfinite(x)
 
 
 def _parse_time(text):

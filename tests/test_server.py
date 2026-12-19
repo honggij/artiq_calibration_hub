@@ -2,6 +2,8 @@
 import asyncio
 import json
 
+import pytest
+
 from aiohttp.test_utils import TestClient, TestServer
 from sipyco.sync_struct import Notifier, Publisher
 
@@ -119,6 +121,37 @@ def test_websocket_pushes_a_changed_record():
             assert offset["saved"] is True
             assert offset["rid"] == 41
             assert offset["unit"] == "kHz"
+            await ws.close()
+        finally:
+            await client.close()
+            await publisher.stop()
+
+    asyncio.run(scenario())
+
+
+def test_websocket_raw_section_is_strict_json():
+    import numpy as np
+
+    async def scenario():
+        datasets = Notifier({"cmos_background_image": (True, np.zeros((64, 64))), "scan_x": (False, 0.0)})
+        publisher, port = await start_publisher(datasets)
+        hub = Hub("127.0.0.1", port, DatasetState(CALIBRATIONS))
+        client = TestClient(TestServer(hub.make_app()))
+        await client.start_server()
+        try:
+            await wait_for(lambda: hub.state.connected)
+            ws = await client.ws_connect("/ws")
+            snapshot = await next_snapshot(ws)
+            assert snapshot["raw"] == [{"key": "cmos_background_image", "type": "array", "dtype": "float64",
+                                        "shape": [64, 64], "value": None}]
+
+            datasets["scan_x"] = (False, 1.0)  # broadcast only: no push
+            datasets["system.dax_bad"] = (True, float("nan"))
+            message = await asyncio.wait_for(ws.receive_str(), 5.0)
+            assert "NaN" in message
+            snapshot = json.loads(message, parse_constant=lambda name: pytest.fail("not strict JSON: " + name))
+            assert snapshot["changed"] == ["system.dax_bad"]
+            assert {"key": "system.dax_bad", "type": "number", "value": "NaN"} in snapshot["raw"]
             await ws.close()
         finally:
             await client.close()

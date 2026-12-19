@@ -13,7 +13,7 @@ Goals, in order:
 - **Port 3251, control (sipyco RPC), actions only (v2):** `master_schedule.submit` (also `get_status`, `delete`, `request_termination`) and `master_experiment_db.examine` (argument declarations, used to check presets). Use `AsyncioClient` (or run the blocking `Client` in a thread).
 - **Checked against the installed ARTIQ (2026-12-18):** notifiers `schedule`, `devices`, `datasets`, `explist`, `explist_status`; RPC targets `master_config`, `master_device_db`, `master_dataset_db`, `master_schedule`, `master_experiment_db`. Signatures: `submit(pipeline_name, expid, priority=0, due_date=None, flush=False)`, `examine(filename, use_repository=True, revision=None)`.
 - **`datasets` entry format (installed ARTIQ, checked 2026-12-18):** `key → (persist, value)` tuples (`artiq/master/databases.py`, `DatasetDB`). Subscribe with sipyco's `sync_struct.Subscriber` (sipyco 1.8 is in the nix environment): the first message is the whole database, then only modifications.
-- The master keeps persistent datasets in `dataset_db.pyon` in its working folder (`/home/ely/rayquaza`, no `--dataset-db`), autosaved every 30 s and on exit. The hub reads them through the notifier, never from the file.
+- The master keeps persistent datasets in `dataset_db.pyon` in its working folder (the rayquaza checkout, no `--dataset-db`), autosaved every 30 s and on exit. The hub reads them through the notifier, never from the file.
 - **`results/YYYY-MM-DD/HH/<RID>-<Class>.h5`:** history and backfill.
 - The hub never calls `master_dataset_db.set`/`delete`: no dataset editing from the browser, in any version.
 
@@ -72,7 +72,7 @@ Found on 2026-12-18: only `camera/camera_detection_calibration.py` and `camera/c
 - Config entries for those eight datasets (titles, units, age and deviation limits).
 - Developed against a local master or the fake master, publishing records in the format above.
 - **Built 2026-12-18** (`calibration_hub/`, see README):
-  - Backend in Python with **aiohttp** (3.8.1, already in rayquaza's nix env next to sipyco, both asyncio; no new dependency). Runs with `/home/ely/rayquaza/.shell_env/bin/python3 -m calibration_hub`; page on `127.0.0.1:8250`.
+  - Backend in Python with **aiohttp** (3.8.1, already in rayquaza's nix env next to sipyco, both asyncio; no new dependency). Runs with `$RAYQUAZA/.shell_env/bin/python3 -m calibration_hub` (`$RAYQUAZA`: the rayquaza checkout); page on `127.0.0.1:8250`.
   - `records.py` decodes a record; a missing or wrong-typed field becomes None plus a listed problem, never an exception (a `Subscriber` callback that raises stops the subscription). Naive `calibrated_at` is rejected. A missing RID is not a problem.
   - `state.py` (`DatasetState`) is the Subscriber's target: the whole `datasets` dict, plus current and previous value of each watched key. A mod changes one top-level key (`path[0]`, or `key` for root setitem/delitem). Re-init after a reconnect counts any difference as a change. Deleting a record shows "not saved yet" with the old value as previous.
   - "Delta vs previous" and the deviation flag use the previous value **in memory**: only changes seen while the hub runs, lost on restart, until the `changes` table exists.
@@ -86,6 +86,11 @@ Found on 2026-12-18: only `camera/camera_detection_calibration.py` and `camera/c
 - Staleness by card colour only (green / amber / red, with icon and label). No Slack or email alerts.
 - Deviation flag: a value further from the previous one than the config's deviation limit is flagged on the card, separately from staleness.
 - Raw section for persistent datasets not in the config (for example leftover `ion_count_calibration` from before the rename to Camera Detection Calibration, `system.dax_*`).
+- **Built 2026-12-19 ("All fields" tree and raw section):**
+  - Each saved quantity has a collapsible "All fields" tree of its whole record as saved (SI values, `fit`, `settings`), not only the fields the card shows. Opened nodes stay open across live updates and the 30 s redraw; nested nodes are built only when opened.
+  - The raw section is a table (dataset, type, value) of every persistent dataset that isn't in the config, sorted by key. JSON strings, dicts and lists are shown as a one-line preview that expands into a tree. Numpy arrays with up to 16 elements are sent in full; larger ones only as dtype and shape (`cmos_background_image` is 512×512). Strings over 2000 characters are cut.
+  - `DatasetState.raw` follows persistent datasets only: a change to a broadcast-only dataset (every scan point) sends nothing to the browser. A persistent dataset changed in place (`mutate_dataset`) always counts as a change.
+  - Everything sent to the browser goes through `summary.jsonable()`: NaN and ±inf become the strings `"NaN"`, `"inf"`, `"-inf"` (the browser's `JSON.parse` rejects them, which would have stopped every update). A record whose `value` or `error` isn't finite shows it as a problem instead of a number.
 - Calibration format changes: missing fields shown as missing (the card doesn't break); renames handled by aliases; history kept under the old names.
 - Master offline: show the last known values with a clear "master offline" banner, and disable actions.
 
@@ -122,11 +127,11 @@ Found on 2026-12-18: only `camera/camera_detection_calibration.py` and `camera/c
 - 2026-12-18: first milestone built (see First milestone): backend, cards for the four lines, fake master, tests. Pushed to GitHub `main` on 2026-12-19.
 
 ## Handover (2026-12-18)
-- **This repo** (`honggij/artiq_calibration_hub`, `/home/ely/artiq_calibration_hub`): this doc and the first milestone (`calibration_hub/`, `tests/`, README), on `main`, pushed to GitHub (2026-12-19; git pushes as the collaborator account `ngc549672-tech`, stored in `~/.git-credentials`). Tests: `/home/ely/rayquaza/.shell_env/bin/python3 -m pytest tests`.
-- **rayquaza** (GitLab, `/home/ely/rayquaza`): work on branch `calibration-save`, branched from `BaRTv1`; not pushed. The ARTIQ master on this PC runs straight from this checkout, so the checked-out branch is what experiments run. Tests: run each `repository/test/test_*.py` with `PYTHONPATH=/home/ely/rayquaza:/home/ely/rayquaza/external_util/artiq-helper` (`test_operation_config_helpers` needs real ARTIQ).
+- **This repo** (`honggij/artiq_calibration_hub`, cloned on the ARTIQ PC): this doc and the first milestone (`calibration_hub/`, `tests/`, README), on `main`, pushed to GitHub (2026-12-19). Tests: `$RAYQUAZA/.shell_env/bin/python3 -m pytest tests`.
+- **rayquaza** (GitLab, `$RAYQUAZA`): work on branch `calibration-save`, branched from `BaRTv1`; not pushed. The ARTIQ master on this PC runs straight from this checkout, so the checked-out branch is what experiments run. Tests: run each `repository/test/test_*.py` with `PYTHONPATH=$RAYQUAZA:$RAYQUAZA/external_util/artiq-helper` (`test_operation_config_helpers` needs real ARTIQ).
 - **artiq-helper** (GitHub `honggij/artiq-helper`, submodule at `rayquaza/external_util/artiq-helper`, loaded from the checkout via `PYTHONPATH`): `main`, 2 commits ahead of GitHub (`publish_fit`/viewer options, fit covariance). Tests: `python3 -m unittest discover -s tests`.
 - **Next, in order:**
   1. ~~Hub backend: the `datasets` subscriber and decoding of `calibration.1762.*`, tested against a local or fake master.~~ Done.
-  2. ~~Config and cards for the four lines (First milestone), with the WebSocket feed to a minimal page.~~ Done; still missing from the Display section: the "All fields" JSON tree and the raw section.
+  2. ~~Config and cards for the four lines (First milestone), with the WebSocket feed to a minimal page.~~ Done, with the "All fields" JSON tree and the raw section (2026-12-19, see Display).
   3. `changes` table for deltas and history; then the queue panel to finish v1.
   4. In rayquaza, in parallel: add `load_1762_calibration()` to the remaining shelving experiments; save π-times and the other lines on the setup.

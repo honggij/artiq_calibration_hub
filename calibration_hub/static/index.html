@@ -42,6 +42,35 @@
   .flag { color: var(--red); font-weight: 600; }
   .problems { color: var(--amber); font-size: 12px; }
   footer { padding: 0 24px 24px; color: var(--muted); font-size: 12px; }
+
+  /* "All fields" JSON trees */
+  details.tree { margin-top: 6px; font-size: 12px; }
+  details.tree > summary { cursor: pointer; color: var(--accent); user-select: none; }
+  .tree-body { margin-top: 4px; padding: 6px 8px; background: var(--bg); border-radius: 6px; font-family: ui-monospace, monospace; font-size: 12px; overflow-x: auto; }
+  .tree-body details { margin-left: 0; }
+  .tree-body details > summary { cursor: pointer; list-style-position: outside; }
+  .tree-children { margin-left: 16px; border-left: 1px solid var(--line); padding-left: 8px; }
+  .tree-row { white-space: pre-wrap; word-break: break-word; }
+  .tree-key { color: var(--text); }
+  .tree-count { color: var(--muted); }
+  .t-string { color: #1f7a3a; }
+  .t-number { color: #3056d3; }
+  .t-bool, .t-null { color: #9a4dc4; }
+
+  /* Raw section */
+  #raw { margin: 0 24px 24px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  #raw table { width: 100%; border-collapse: collapse; }
+  #raw th, #raw td { text-align: left; vertical-align: top; padding: 7px 12px; border-top: 1px solid var(--line); }
+  #raw th { border-top: none; color: var(--muted); font-size: 12px; font-weight: 600; background: var(--grey-bg); }
+  #raw td.key { font-family: ui-monospace, monospace; white-space: nowrap; }
+  #raw td.type { color: var(--muted); font-size: 12px; white-space: nowrap; }
+  #raw td.value { font-family: ui-monospace, monospace; font-size: 12px; word-break: break-word; }
+  #raw td.value .scalar { white-space: pre-wrap; display: block; max-height: 8em; overflow-y: auto; }
+  #raw td.value details.tree { margin-top: 0; }
+  #raw td.value details.tree > summary { color: var(--text); }
+  #raw tr.flash td { background: #e8edfb; }
+  #raw .empty { padding: 12px; color: var(--muted); font-style: italic; }
+  h2 .count { font-weight: 400; text-transform: none; letter-spacing: 0; }
 </style>
 </head>
 <body>
@@ -52,6 +81,8 @@
 <div id="banner"></div>
 <h2>1762 lines</h2>
 <div id="cards"></div>
+<h2>Other persistent datasets <span class="count" id="raw-count"></span></h2>
+<div id="raw"></div>
 <footer id="footer"></footer>
 
 <script>
@@ -59,6 +90,80 @@
 let snapshot = null;
 let hubConnected = false;
 let clockOffset = 0;  // server time - browser time, in seconds, so ages don't depend on the browser's clock
+
+// Paths of the JSON tree nodes the user opened, so the redraws (every update and every 30 s) keep them open
+const openTrees = new Set();
+
+function makeDetails(path, className) {
+  const details = el("details", className);
+  details.open = openTrees.has(path);
+  details.addEventListener("toggle", () => {
+    if (details.open) openTrees.add(path); else openTrees.delete(path);
+  });
+  return details;
+}
+
+function isContainer(value) {
+  return value !== null && typeof value === "object";
+}
+
+function leaf(value) {
+  if (value === null) return el("span", "t-null", "null");
+  if (typeof value === "string") return el("span", "t-string", JSON.stringify(value));
+  if (typeof value === "number") return el("span", "t-number", String(value));
+  if (typeof value === "boolean") return el("span", "t-bool", String(value));
+  return el("span", "", String(value));
+}
+
+function countText(value) {
+  return Array.isArray(value) ? "[" + value.length + "]" : "{" + Object.keys(value).length + "}";
+}
+
+// The entries of an object or array, one row each; nested containers are collapsible
+function treeChildren(value, path) {
+  const box = el("div", "tree-children");
+  const entries = Array.isArray(value) ? value.map((v, i) => [i, v]) : Object.entries(value);
+  if (!entries.length) box.append(el("div", "tree-row tree-count", "(empty)"));
+  for (const [key, child] of entries) {
+    const childPath = path + "/" + key;
+    if (isContainer(child)) {
+      const details = makeDetails(childPath, "");
+      const summary = el("summary");
+      summary.append(el("span", "tree-key", key + ": "), el("span", "tree-count", countText(child)));
+      details.append(summary);
+      // Build the children only once opened: settings and fits can be large
+      const fill = () => { if (details.open && details.children.length === 1) details.append(treeChildren(child, childPath)); };
+      details.addEventListener("toggle", fill);
+      fill();
+      box.append(details);
+    } else {
+      const row = el("div", "tree-row");
+      row.append(el("span", "tree-key", key + ": "), leaf(child));
+      box.append(row);
+    }
+  }
+  return box;
+}
+
+// A collapsible tree of a JSON value, under a summary line
+function jsonTree(value, path, summaryText) {
+  const details = makeDetails(path, "tree");
+  details.append(el("summary", "", summaryText));
+  const fill = () => {
+    if (!details.open || details.children.length > 1) return;
+    const body = el("div", "tree-body");
+    body.append(isContainer(value) ? treeChildren(value, path) : leaf(value));
+    details.append(body);
+  };
+  details.addEventListener("toggle", fill);
+  fill();
+  return details;
+}
+
+function preview(value, length) {
+  const text = JSON.stringify(value);
+  return text.length > length ? text.slice(0, length) + "…" : text;
+}
 
 const STALENESS_LABEL = {green: "✓ fresh", amber: "⚠ aging", red: "✕ stale", grey: "– none"};
 
@@ -135,6 +240,7 @@ function renderQuantity(q, extraDetails) {
     box.append(line);
   }
   if (q.problems.length) box.append(el("div", "problems", "⚠ " + q.problems.join("; ")));
+  if (q.fields) box.append(jsonTree(q.fields.value, "card:" + q.key, "All fields"));
   return {box, colour};
 }
 
@@ -147,6 +253,53 @@ function deadTimeText(q) {
 }
 
 const WORST = ["grey", "green", "amber", "red"];
+
+function rawType(entry) {
+  if (entry.type === "array") return "array " + entry.dtype + " " + entry.shape.join("×");
+  if (entry.type === "json") return "JSON string";
+  return entry.type;
+}
+
+function rawValue(entry) {
+  const cell = el("td", "value");
+  if (entry.type === "array" && entry.value === null) {
+    cell.append(el("span", "tree-count", "too large to show"));
+  } else if (["json", "dict", "list", "array"].includes(entry.type) && isContainer(entry.value)) {
+    cell.append(jsonTree(entry.value, "raw:" + entry.key, preview(entry.value, 90)));
+  } else if (entry.type === "string" || entry.type === "other") {
+    cell.append(el("span", "scalar", entry.value));
+  } else if (entry.type === "number" && typeof entry.value === "string") {
+    cell.append(el("span", "scalar t-number", entry.value));  // NaN, inf, -inf (sent as strings)
+  } else {
+    const box = el("span", "scalar");
+    box.append(leaf(entry.value));
+    cell.append(box);
+  }
+  return cell;
+}
+
+function renderRaw(entries, changed) {
+  const container = document.getElementById("raw");
+  document.getElementById("raw-count").textContent = "(" + entries.length + ")";
+  if (!entries.length) {
+    container.replaceChildren(el("div", "empty", "None: every persistent dataset has a card."));
+    return;
+  }
+  const table = el("table");
+  const head = el("tr");
+  for (const title of ["Dataset", "Type", "Value"]) head.append(el("th", "", title));
+  table.append(head);
+  for (const entry of entries) {
+    const row = el("tr");
+    row.append(el("td", "key", entry.key), el("td", "type", rawType(entry)), rawValue(entry));
+    if (changed.includes(entry.key)) {
+      row.classList.add("flash");
+      setTimeout(() => row.classList.remove("flash"), 1500);
+    }
+    table.append(row);
+  }
+  container.replaceChildren(table);
+}
 
 function render(changed) {
   if (!snapshot) {
@@ -176,6 +329,7 @@ function render(changed) {
     }
     container.append(node);
   }
+  renderRaw(snapshot.raw, changed);
 
   const master = snapshot.master;
   document.getElementById("master").textContent = "master " + master.address;
